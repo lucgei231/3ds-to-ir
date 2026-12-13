@@ -9,6 +9,11 @@ Build from this directory in a devkitPro shell with `make`; this creates both
 `TextIR.3dsx` and `TextIR.cia`. Copy the CIA to the 3DS SD card and install it
 with a homebrew CIA installer. The CIA is test-signed for homebrew use and
 requires a 3DS with custom firmware; it is not an eShop-signed package.
+At startup it checks IR service access and shared-memory creation separately,
+then prints the failing stage and decoded result if initialization still fails.
+If the reported code was `0xE0E01BF5`, that code indicates an invalid address;
+use the new startup checks to see whether it comes from shared-memory creation
+or the IRU service initialization.
 
 The paired CYD sketch is currently a signal diagnostic, not a text decoder.
 The 3DS uses IrDA-SIR, whereas a VS1838B is a 38 kHz remote-control receiver.

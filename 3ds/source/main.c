@@ -8,6 +8,28 @@
 #define TEXT_MAX_CODE_UNITS 37
 #define PACKET_HEADER_SIZE 5
 
+static void wait_for_start(void)
+{
+	printf("Press START to exit.\n");
+	while (aptMainLoop())
+	{
+		hidScanInput();
+		if (hidKeysDown() & KEY_START)
+			break;
+		gspWaitForVBlank();
+	}
+}
+
+static void print_result(const char* label, Result result)
+{
+	printf("%s: 0x%08lX\n", label, (unsigned long)result);
+	printf("Level %lu, summary %lu, module %lu, description 0x%03lX\n",
+		(unsigned long)R_LEVEL(result),
+		(unsigned long)R_SUMMARY(result),
+		(unsigned long)R_MODULE(result),
+		(unsigned long)R_DESCRIPTION(result));
+}
+
 static bool send_text(const char* text)
 {
 	u8 packet[PACKET_HEADER_SIZE + TEXT_MAX_BYTES];
@@ -39,30 +61,50 @@ int main(void)
 	if (shared_memory == NULL)
 	{
 		printf("Could not allocate IR memory.\n");
-		printf("Press START to exit.\n");
-		while (aptMainLoop())
-		{
-			hidScanInput();
-			if (hidKeysDown() & KEY_START)
-				break;
-			gspWaitForVBlank();
-		}
+		wait_for_start();
 		gfxExit();
 		return 1;
 	}
 
-	Result result = iruInit((u32*)shared_memory, IR_SHARED_MEMORY_SIZE);
+	printf("IR shared memory: %p\n", shared_memory);
+	printf("Address alignment: 0x%lX\n",
+		(unsigned long)((u32)shared_memory & 0xFFF));
+
+	Result result;
+	Handle test_memory_block;
+	result = svcCreateMemoryBlock(&test_memory_block, (u32)shared_memory,
+		IR_SHARED_MEMORY_SIZE, MEMPERM_READ, MEMPERM_READWRITE);
 	if (R_FAILED(result))
 	{
-		printf("Could not initialize 3DS IR: 0x%08lX\n", (unsigned long)result);
-		printf("Press START to exit.\n");
-		while (aptMainLoop())
-		{
-			hidScanInput();
-			if (hidKeysDown() & KEY_START)
-				break;
-			gspWaitForVBlank();
-		}
+		printf("Shared-memory block check failed.\n");
+		print_result("Memory block", result);
+		wait_for_start();
+		linearFree(shared_memory);
+		gfxExit();
+		return 1;
+	}
+	svcCloseHandle(test_memory_block);
+
+	Handle ir_service;
+	result = srvGetServiceHandle(&ir_service, "ir:u");
+	if (R_FAILED(result))
+	{
+		printf("Could not open the 3DS IR service.\n");
+		print_result("Service open", result);
+		printf("Install the latest TextIR CIA and relaunch it.\n");
+		wait_for_start();
+		linearFree(shared_memory);
+		gfxExit();
+		return 1;
+	}
+	svcCloseHandle(ir_service);
+
+	result = iruInit((u32*)shared_memory, IR_SHARED_MEMORY_SIZE);
+	if (R_FAILED(result))
+	{
+		printf("IRU init failed after service and memory checks.\n");
+		print_result("IRU init", result);
+		wait_for_start();
 		linearFree(shared_memory);
 		gfxExit();
 		return 1;
