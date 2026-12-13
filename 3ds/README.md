@@ -16,9 +16,17 @@ If the reported code was `0xE0E01BF5`, that code indicates an invalid address;
 use the new startup checks to see whether it comes from shared-memory creation
 or the IRU service initialization.
 
-`TextIR_banner.png` is compiled into the 3DS's `.bnr` banner. `TextIR_3D_Model.3mf`
-is a separate 3D-printable badge model; 3MF is not a Nintendo 3DS banner format
-and is not embedded in the CIA.
+The Home Menu banner is a stereoscopic 3D model. The build generates
+`TextIR_3D_Model.3mf` as a raised-relief model from `TextIR_banner.png`, converts
+that 3MF mesh into a CGFX 3D scene, and packages the scene and banner audio into
+`TextIR.bnr`. The CIA also sets the SMDH flags required for a 3D extended banner.
+The `.bnr` remains necessary because it is the 3DS banner container; the HOME
+Menu displays the 3D CGFX model inside it, not the `.3mf` file directly.
+
+The first 3D-banner build fetches pinned `pycgfx` sources into the devkitPro
+tools folder and installs its Python dependencies in a local virtual environment.
+`tools/build_home_menu_banner.py` validates the generated CGFX against the
+HOME Menu's 512 KiB limit before bannertool creates the `.bnr`.
 
 The paired CYD sketch is currently a signal diagnostic, not a text decoder.
 The 3DS uses IrDA-SIR, whereas a VS1838B is a 38 kHz remote-control receiver.

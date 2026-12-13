@@ -70,6 +70,10 @@ LIBS	:= -lctru -lm
 LIBDIRS	:= $(CTRULIB)
 MAKEROM	?= $(DEVKITPRO)/tools/makerom/makerom
 BANNERTOOL ?= $(DEVKITPRO)/tools/bannertool/windows-x86_64/bannertool.exe
+PYTHON ?= python
+PYCGFX_ROOT ?= $(DEVKITPRO)/tools/pycgfx
+PYCGFX_PYTHON := $(PYCGFX_ROOT)/.venv/Scripts/python.exe
+PYCGFX_COMMIT := 1f78850086f3a77c41e07162e842f97a5bf3c18a
 
 
 #---------------------------------------------------------------------------------
@@ -167,12 +171,28 @@ endif
 .PHONY: all clean
 
 #---------------------------------------------------------------------------------
-all: $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES) $(TARGET).bnr
+all: $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES) $(TARGET).smdh $(TARGET).bnr $(TARGET)_3D_Model.3mf
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 	@$(MAKEROM) -f cia -target t -o "$(TARGET).cia" -rsf "$(TARGET).rsf" -elf "$(TARGET).elf" -icon "$(TARGET).smdh" -banner "$(TARGET).bnr"
 
-$(TARGET).bnr: $(TARGET)_banner.png $(TARGET)_banner.wav
-	@$(BANNERTOOL) makebanner -i "$(TARGET)_banner.png" -a "$(TARGET)_banner.wav" -o "$@"
+$(TARGET).smdh: $(ICON) Makefile | banner-tools
+	@$(BANNERTOOL) makesmdh -s "$(APP_TITLE)" -l "$(APP_DESCRIPTION)" -p "$(APP_AUTHOR)" -i "$(ICON)" -f visible,allow3d,recordusage,extendedbanner -o "$@"
+
+$(TARGET)_3D_Model.3mf: $(TARGET)_banner.png tools/banner_to_3mf.py
+	@$(PYTHON) tools/banner_to_3mf.py
+
+$(BUILD)/$(TARGET)_banner.cgfx: $(TARGET)_3D_Model.3mf tools/build_home_menu_banner.py | $(BUILD) banner-tools
+	@"$(PYCGFX_PYTHON)" tools/build_home_menu_banner.py "$(TARGET)_3D_Model.3mf" "$(BUILD)/$(TARGET)_banner.gltf" "$@" --pycgfx-root "$(PYCGFX_ROOT)"
+
+$(TARGET).bnr: $(BUILD)/$(TARGET)_banner.cgfx $(TARGET)_banner.wav
+	@$(BANNERTOOL) makebanner -ci "$(BUILD)/$(TARGET)_banner.cgfx" -a "$(TARGET)_banner.wav" -o "$@"
+
+.PHONY: banner-tools
+banner-tools:
+	@if [ ! -f "$(PYCGFX_ROOT)/main.py" ]; then git clone https://github.com/skyfloogle/pycgfx.git "$(PYCGFX_ROOT)"; fi
+	@git -C "$(PYCGFX_ROOT)" checkout --quiet "$(PYCGFX_COMMIT)"
+	@if [ ! -f "$(PYCGFX_PYTHON)" ]; then "$(PYTHON)" -m venv "$(PYCGFX_ROOT)/.venv"; fi
+	@"$(PYCGFX_PYTHON)" -m pip install --disable-pip-version-check -r tools/requirements-3d-banner.txt
 
 $(BUILD):
 	@mkdir -p $@
