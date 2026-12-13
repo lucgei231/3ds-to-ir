@@ -7,9 +7,12 @@
 #define IR_SHARED_MEMORY_SIZE 0x1000
 #define TEXT_MAX_BYTES 112
 #define TEXT_MAX_CHARACTERS 37
-#define PACKET_HEADER_SIZE 5
 #define KEYBOARD_ROWS 4
 #define KEYBOARD_COLUMNS 10
+#define PULSE_ZERO_DELAY_MS 100
+#define PULSE_ONE_DELAY_MS 190
+#define PULSE_SYNC_DELAY_MS 550
+#define PULSE_END_DELAY_MS 700
 
 static const char keyboard_keys[KEYBOARD_ROWS * KEYBOARD_COLUMNS] =
 	"QWERTYUIOP"
@@ -20,6 +23,7 @@ static char text[TEXT_MAX_BYTES + 1];
 static size_t text_length;
 static size_t selected_key;
 static bool uppercase;
+static char send_status[48] = "IR transfer failed.";
 
 static char selected_character(void)
 {
@@ -131,23 +135,66 @@ static void print_result(const char* label, Result result)
 
 static bool send_text(const char* text)
 {
-	u8 packet[PACKET_HEADER_SIZE + TEXT_MAX_BYTES];
+	u8 frame[TEXT_MAX_CHARACTERS + 2];
 	size_t text_size = strlen(text);
 
-	if (text_size == 0 || text_size > TEXT_MAX_BYTES)
-		return false;
-
-	memcpy(packet, "CYD1", 4);
-	packet[4] = (u8)text_size;
-	memcpy(packet + PACKET_HEADER_SIZE, text, text_size);
-
-	Result result = iruSendData(packet, (u32)(PACKET_HEADER_SIZE + text_size), true);
-	if (R_FAILED(result))
+	if (text_size == 0 || text_size > TEXT_MAX_CHARACTERS ||
+		text_size > TEXT_MAX_BYTES)
 	{
-		printf("IR send failed: 0x%08lX\n", (unsigned long)result);
+		snprintf(send_status, sizeof(send_status), "Message length is invalid.");
 		return false;
 	}
 
+	frame[0] = (u8)text_size;
+	memcpy(frame + 1, text, text_size);
+	u8 checksum = frame[0];
+	for (size_t i = 0; i < text_size; i++)
+		checksum ^= frame[i + 1];
+	frame[text_size + 1] = checksum;
+
+	u8 beacon = 0x55;
+	draw_keyboard("Sending timed IR pulses; wait up to 1 min...");
+	gfxFlushBuffers();
+	gfxSwapBuffers();
+	gspWaitForVBlank();
+
+	Result result = iruSendData(&beacon, 1, true);
+	if (R_FAILED(result))
+	{
+		snprintf(send_status, sizeof(send_status),
+			"IR send failed: 0x%08lX", (unsigned long)result);
+		return false;
+	}
+
+	svcSleepThread((s64)PULSE_SYNC_DELAY_MS * 1000000LL);
+	result = iruSendData(&beacon, 1, true);
+	if (R_FAILED(result))
+	{
+		snprintf(send_status, sizeof(send_status),
+			"IR send failed: 0x%08lX", (unsigned long)result);
+		return false;
+	}
+
+	for (size_t byte = 0; byte < text_size + 2; byte++)
+	{
+		for (u8 mask = 0x80; mask != 0; mask >>= 1)
+		{
+			u32 delay_ms = (frame[byte] & mask)
+				? PULSE_ONE_DELAY_MS
+				: PULSE_ZERO_DELAY_MS;
+			svcSleepThread((s64)delay_ms * 1000000LL);
+			result = iruSendData(&beacon, 1, true);
+			if (R_FAILED(result))
+			{
+				snprintf(send_status, sizeof(send_status),
+					"IR send failed: 0x%08lX", (unsigned long)result);
+				return false;
+			}
+		}
+	}
+
+	svcSleepThread((s64)PULSE_END_DELAY_MS * 1000000LL);
+	snprintf(send_status, sizeof(send_status), "IR text sent.");
 	return true;
 }
 
@@ -251,7 +298,7 @@ int main(void)
 			if (text_length == 0)
 				status = "Type some text before sending.";
 			else
-				status = send_text(text) ? "IR transfer completed." : "IR transfer failed.";
+				status = send_text(text) ? "IR text sent." : send_status;
 			keyboard_changed = true;
 		}
 

@@ -3,8 +3,12 @@
 This devkitPro/libctru homebrew app provides a single-screen, text-only keyboard
 and sends the entered ASCII text through the 3DS IRU service. Move the selection
 with the D-pad/Circle Pad and press A to type. B deletes, R changes letter case,
-and Y finishes and sends. Text is limited to 37 characters. The transmitted
-payload is `CYD1`, one byte of text length, then the text.
+and Y finishes and sends. Text is limited to 37 characters. Text is sent as
+identical one-byte IR beacons. A 550 ms gap marks the start; each following
+beacon interval encodes one MSB-first data bit (100 ms for 0, 190 ms for 1).
+The decoded frame contains the text length, ASCII text, and an XOR checksum.
+This timing code is intended for the CYD receiver that reports one falling
+edge per beacon, even when it cannot decode the 3DS's IrDA-SIR payload.
 
 Build from this directory in a devkitPro shell with `make`; this creates
 `TextIR.3dsx`, `TextIR.cia`, and the 3DS menu icon/banner assets. Copy the CIA
@@ -29,11 +33,11 @@ tools folder and installs its Python dependencies in a local virtual environment
 `tools/build_home_menu_banner.py` validates the generated CGFX against the
 HOME Menu's 512 KiB limit before bannertool creates the `.bnr`.
 
-The paired CYD sketch is currently a signal diagnostic, not a text decoder.
-The 3DS uses IrDA-SIR, whereas a VS1838B is a 38 kHz remote-control receiver.
-They may be incompatible; the diagnostic helps check whether GPIO27 sees any
-activity. If no pulses are detected, an IrDA-compatible transceiver is needed
-on the CYD before the text link can work.
+The paired CYD sketch timestamps falling edges on GPIO27, reconstructs the
+timed bits, and displays the received bytes and text after checking the length
+and checksum. It relies on the receiver producing a separate falling edge for
+each beacon and returning high between transmissions; if it does not, the
+timing code cannot work with that hardware.
 
 The CYD sketch uses TFT_eSPI and expects its setup to match the CYD display
 variant. For a common 2.8-inch ILI9341 CYD, select the matching
