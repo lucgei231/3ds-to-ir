@@ -21,9 +21,9 @@
 
 static const char keyboard_keys[KEYBOARD_ROWS * KEYBOARD_COLUMNS] =
 	"QWERTYUIOP"
-	"ASDFGHJKL?"
+	"ASDFGHJKL"
 	"ZXCVBNM"
-	"012345 6789.,";
+	"012345 6789.,?";
 static char text[TEXT_MAX_BYTES + 1];
 static size_t text_length;
 static size_t selected_key;
