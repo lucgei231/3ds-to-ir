@@ -9,6 +9,9 @@
 #define TEXT_MAX_CODE_UNITS 37
 #define PACKET_HEADER_SIZE 5
 
+static SwkbdState keyboard;
+static char text[TEXT_MAX_BYTES + 1];
+
 static void wait_for_start(void)
 {
 	printf("Press START to exit.\n");
@@ -130,8 +133,7 @@ int main(void)
 
 		if (hidKeysDown() & KEY_A)
 		{
-			char text[TEXT_MAX_BYTES + 1] = {0};
-			SwkbdState keyboard;
+			memset(text, 0, sizeof(text));
 			swkbdInit(&keyboard, SWKBD_TYPE_NORMAL, 2, TEXT_MAX_CODE_UNITS);
 			swkbdSetHintText(&keyboard, "Text to send to the CYD");
 
@@ -144,13 +146,16 @@ int main(void)
 			}
 			else
 			{
-				printf("\nSend cancelled.\n");
+				if (button == SWKBD_BUTTON_NONE)
+					printf("\nKeyboard error: %d\n", swkbdGetResult(&keyboard));
+				else
+					printf("\nSend cancelled.\n");
 			}
 		}
 	}
 
 	iruExit();
-	linearFree(shared_memory);
+	free(shared_memory);
 	gfxExit();
 	return 0;
 }
