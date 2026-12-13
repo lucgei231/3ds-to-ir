@@ -3,12 +3,11 @@
 namespace {
 constexpr uint8_t kIrReceiverPin = 27;
 constexpr uint8_t kEdgeQueueSize = 16;
-constexpr size_t kMaxTextBytes = 37;
+constexpr size_t kMaxTextBytes = 100;
 constexpr size_t kMaxFrameBytes = kMaxTextBytes + 2;
-constexpr size_t kBytesPerRow = 16;
-constexpr size_t kTextCharsPerLine = 16;
-constexpr size_t kMaxDisplayLines = 4;
-constexpr int kTextLineHeight = 30;
+constexpr size_t kMaxDisplayLines = 10;
+constexpr int kTextAreaWidth = 288;
+constexpr int kTextAreaBottom = 232;
 constexpr uint32_t kZeroMinUs = 70000;
 constexpr uint32_t kZeroMaxUs = 135000;
 constexpr uint32_t kOneMinUs = 145000;
@@ -80,50 +79,80 @@ void showWaitingScreen(const char* status) {
   display.println("Sync gap: 550ms");
 }
 
-size_t wrapText(const char* text, size_t textLength,
+size_t wrapText(const char* text, size_t textLength, size_t charsPerLine,
                 char lines[kMaxDisplayLines][kMaxTextBytes + 1]) {
-  size_t lineCount = 1;
-  size_t lineLength = 0;
-
+  const size_t lineCount =
+      textLength == 0 ? 1 : (textLength + charsPerLine - 1) / charsPerLine;
   for (size_t i = 0; i < textLength; ++i) {
-    char* line = lines[lineCount - 1];
-    if (lineLength == kTextCharsPerLine) {
-      if (text[i] == ' ') {
-        if (lineCount == kMaxDisplayLines) {
-          return lineCount;
-        }
-        ++lineCount;
-        lineLength = 0;
-        continue;
-      }
+    const size_t row = i / charsPerLine;
+    const size_t column = i % charsPerLine;
+    lines[row][column] = text[i];
+    lines[row][column + 1] = '\0';
+  }
+  return lineCount;
+}
 
-      char* lastSpace = strrchr(line, ' ');
-      if (lastSpace != nullptr) {
-        const size_t split = static_cast<size_t>(lastSpace - line);
-        char carry[kMaxTextBytes + 1];
-        strcpy(carry, lastSpace + 1);
-        line[split] = '\0';
-        if (lineCount == kMaxDisplayLines) {
-          return lineCount;
-        }
-        ++lineCount;
-        strcpy(lines[lineCount - 1], carry);
-        lineLength = strlen(carry);
-      } else {
-        if (lineCount == kMaxDisplayLines) {
-          return lineCount;
-        }
-        ++lineCount;
-        lineLength = 0;
-      }
+uint8_t chooseTextSize(size_t expectedTextLength, int textAreaHeight) {
+  for (int size = 4; size >= 1; --size) {
+    const size_t charsPerLine =
+        static_cast<size_t>(kTextAreaWidth / (6 * size));
+    const size_t lineCount = expectedTextLength == 0
+                                 ? 1
+                                 : (expectedTextLength + charsPerLine - 1) /
+                                       charsPerLine;
+    const int lineHeight = 8 * size + 2;
+    if (static_cast<int>(lineCount) * lineHeight <= textAreaHeight) {
+      return static_cast<uint8_t>(size);
     }
+  }
+  return 1;
+}
 
-    line = lines[lineCount - 1];
-    line[lineLength++] = text[i];
-    line[lineLength] = '\0';
+void drawReceivedText(const char* status) {
+  const size_t expectedTextLength =
+      expectedFrameBytes > 0 ? frameBytes[0] : 0;
+  size_t receivedTextLength = frameByteCount > 1 ? frameByteCount - 1 : 0;
+  if (receivedTextLength > expectedTextLength) {
+    receivedTextLength = expectedTextLength;
   }
 
-  return lineCount;
+  char text[kMaxTextBytes + 1] = {};
+  if (receivedTextLength > 0) {
+    memcpy(text, frameBytes + 1, receivedTextLength);
+  }
+
+  const int textTop = 24;
+  const int textAreaHeight = kTextAreaBottom - textTop;
+
+  display.fillScreen(TFT_BLACK);
+  display.setTextColor(TFT_WHITE, TFT_BLACK);
+  display.setTextSize(1);
+  display.setCursor(8, 8);
+  display.printf("%s %u/%u chars (%u/%u bytes)", status,
+                 static_cast<unsigned>(receivedTextLength),
+                 static_cast<unsigned>(expectedTextLength),
+                 static_cast<unsigned>(frameByteCount),
+                 static_cast<unsigned>(expectedFrameBytes));
+
+  const char* message = receivedTextLength > 0 ? text : "Receiving...";
+  const size_t messageLength = strlen(message);
+  const uint8_t textSize =
+      chooseTextSize(expectedTextLength, textAreaHeight);
+  const size_t charsPerLine =
+      static_cast<size_t>(kTextAreaWidth / (6 * textSize));
+  char lines[kMaxDisplayLines][kMaxTextBytes + 1] = {};
+  const size_t lineCount =
+      wrapText(message, messageLength, charsPerLine, lines);
+  const int lineHeight = 8 * textSize + 2;
+  const int textY =
+      textTop + (textAreaHeight - static_cast<int>(lineCount) * lineHeight) / 2;
+  display.setTextSize(textSize);
+  for (size_t i = 0; i < lineCount; ++i) {
+    const int textWidth = display.textWidth(lines[i]);
+    display.setCursor((320 - textWidth) / 2,
+                      textY + static_cast<int>(i) * lineHeight);
+    display.print(lines[i]);
+  }
 }
 
 void showDecodedFrame() {
@@ -139,13 +168,6 @@ void showDecodedFrame() {
     valid = checksum == frameBytes[frameByteCount - 1];
   }
 
-  char text[kMaxTextBytes + 1] = {};
-  size_t textLength = 0;
-  if (valid) {
-    textLength = frameBytes[0];
-    memcpy(text, frameBytes + 1, textLength);
-  }
-
   Serial.printf("Decoded %u bytes%s:",
                 static_cast<unsigned>(frameByteCount),
                 valid ? "" : " (invalid frame)");
@@ -155,40 +177,11 @@ void showDecodedFrame() {
   Serial.println();
   if (valid) {
     Serial.print("Text: ");
-    Serial.write(reinterpret_cast<const uint8_t*>(text), textLength);
+    Serial.write(frameBytes + 1, frameBytes[0]);
     Serial.println();
   }
 
-  display.fillScreen(TFT_BLACK);
-  display.setTextColor(TFT_WHITE, TFT_BLACK);
-  display.setTextSize(1);
-  display.setCursor(8, 8);
-  display.printf("%s: %u bytes",
-                 valid ? "Decoded text" : "Decode failed",
-                 static_cast<unsigned>(frameByteCount));
-
-  for (size_t i = 0; i < frameByteCount; i += kBytesPerRow) {
-    const size_t row = i / kBytesPerRow;
-    const size_t end = (i + kBytesPerRow < frameByteCount)
-                           ? i + kBytesPerRow
-                           : frameByteCount;
-    display.setCursor(8, 24 + static_cast<int>(row * 10));
-    for (size_t j = i; j < end; ++j) {
-      display.printf("%02X ", frameBytes[j]);
-    }
-  }
-
-  const char* message = valid ? text : "Decode failed";
-  char lines[kMaxDisplayLines][kMaxTextBytes + 1] = {};
-  const size_t lineCount = wrapText(message, strlen(message), lines);
-  const int textY = (240 - static_cast<int>(lineCount) * kTextLineHeight) / 2;
-  display.setTextSize(3);
-  for (size_t i = 0; i < lineCount; ++i) {
-    const int textWidth = display.textWidth(lines[i]);
-    display.setCursor((320 - textWidth) / 2,
-                      textY + static_cast<int>(i) * kTextLineHeight);
-    display.print(lines[i]);
-  }
+  drawReceivedText(valid ? "Received" : "Decode failed");
 }
 
 void processEdge(uint32_t edgeAt) {
@@ -244,9 +237,13 @@ void processEdge(uint32_t edgeAt) {
       return;
     }
     expectedFrameBytes = frameBytes[0] + 2;
+    drawReceivedText("Receiving");
   } else if (expectedFrameBytes > 0 &&
              frameByteCount > expectedFrameBytes) {
     frameInvalid = true;
+  } else if (expectedFrameBytes > 0 &&
+             frameByteCount < expectedFrameBytes) {
+    drawReceivedText("Receiving");
   }
 }
 

@@ -5,8 +5,8 @@
 #include <string.h>
 
 #define IR_SHARED_MEMORY_SIZE 0x1000
-#define TEXT_MAX_BYTES 112
-#define TEXT_MAX_CHARACTERS 37
+#define TEXT_MAX_BYTES 100
+#define TEXT_MAX_CHARACTERS 100
 #define KEYBOARD_ROWS 4
 #define KEYBOARD_COLUMNS 10
 #define KEYBOARD_GRID_LEFT 40
@@ -22,8 +22,8 @@
 static const char keyboard_keys[KEYBOARD_ROWS * KEYBOARD_COLUMNS] =
 	"QWERTYUIOP"
 	"ASDFGHJKL?"
-	"ZXCVBNM012"
-	"3456789 .,";
+	"ZXCVBNM"
+	"012345 6789.,";
 static char text[TEXT_MAX_BYTES + 1];
 static size_t text_length;
 static size_t selected_key;
@@ -47,7 +47,8 @@ static void draw_keyboard(const char* status)
 	printf("TextIR - touch text sender\n");
 	printf("Text (%lu/%d characters)\n",
 		(unsigned long)text_length, TEXT_MAX_CHARACTERS);
-	printf("%s\n", text);
+	size_t visible_start = text_length > 37 ? text_length - 34 : 0;
+	printf("%s%s\n", visible_start > 0 ? "..." : "", text + visible_start);
 	printf("%.39s\n", status);
 	printf("Touch a key or use D-pad + A\n");
 	printf("B/delete  R/case  Y/send\n");
@@ -163,7 +164,7 @@ static bool send_text(const char* text)
 	frame[text_size + 1] = checksum;
 
 	u8 beacon = 0x55;
-	draw_keyboard("Sending timed IR pulses; wait up to 1 min...");
+	draw_keyboard("Sending timed IR pulses; may take 2 min...");
 	gfxFlushBuffers();
 	gfxSwapBuffers();
 	gspWaitForVBlank();
