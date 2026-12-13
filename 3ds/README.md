@@ -1,9 +1,10 @@
 # TextIR
 
-This devkitPro/libctru homebrew app provides a single-screen, text-only keyboard
-and sends the entered ASCII text through the 3DS IRU service. Move the selection
-with the D-pad/Circle Pad and press A to type. B deletes, R changes letter case,
-and Y finishes and sends. Text is limited to 37 characters. Text is sent as
+This devkitPro/libctru homebrew app provides a bottom-screen touch keyboard and
+sends the entered ASCII text through the 3DS IRU service. Tap a key to type, or
+move the selection with the D-pad/Circle Pad and press A. Tap DELETE or press B
+to erase, tap CASE or press R to change case, and tap SEND or press Y to send.
+Text is limited to 37 characters. Text is sent as
 identical one-byte IR beacons. A 550 ms gap marks the start; each following
 beacon interval encodes one MSB-first data bit (100 ms for 0, 190 ms for 1).
 The decoded frame contains the text length, ASCII text, and an XOR checksum.
@@ -34,10 +35,10 @@ tools folder and installs its Python dependencies in a local virtual environment
 HOME Menu's 512 KiB limit before bannertool creates the `.bnr`.
 
 The paired CYD sketch timestamps falling edges on GPIO27, reconstructs the
-timed bits, and displays the received bytes and text after checking the length
-and checksum. It relies on the receiver producing a separate falling edge for
-each beacon and returning high between transmissions; if it does not, the
-timing code cannot work with that hardware.
+timed bits, and displays the received bytes plus large, centered, multiline
+text after checking the length and checksum. It relies on the receiver producing
+a separate falling edge for each beacon and returning high between
+transmissions; if it does not, the timing code cannot work with that hardware.
 
 The CYD sketch uses TFT_eSPI and expects its setup to match the CYD display
 variant. For a common 2.8-inch ILI9341 CYD, select the matching

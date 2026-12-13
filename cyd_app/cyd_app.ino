@@ -6,6 +6,9 @@ constexpr uint8_t kEdgeQueueSize = 16;
 constexpr size_t kMaxTextBytes = 37;
 constexpr size_t kMaxFrameBytes = kMaxTextBytes + 2;
 constexpr size_t kBytesPerRow = 16;
+constexpr size_t kTextCharsPerLine = 16;
+constexpr size_t kMaxDisplayLines = 4;
+constexpr int kTextLineHeight = 30;
 constexpr uint32_t kZeroMinUs = 70000;
 constexpr uint32_t kZeroMaxUs = 135000;
 constexpr uint32_t kOneMinUs = 145000;
@@ -77,6 +80,52 @@ void showWaitingScreen(const char* status) {
   display.println("Sync gap: 550ms");
 }
 
+size_t wrapText(const char* text, size_t textLength,
+                char lines[kMaxDisplayLines][kMaxTextBytes + 1]) {
+  size_t lineCount = 1;
+  size_t lineLength = 0;
+
+  for (size_t i = 0; i < textLength; ++i) {
+    char* line = lines[lineCount - 1];
+    if (lineLength == kTextCharsPerLine) {
+      if (text[i] == ' ') {
+        if (lineCount == kMaxDisplayLines) {
+          return lineCount;
+        }
+        ++lineCount;
+        lineLength = 0;
+        continue;
+      }
+
+      char* lastSpace = strrchr(line, ' ');
+      if (lastSpace != nullptr) {
+        const size_t split = static_cast<size_t>(lastSpace - line);
+        char carry[kMaxTextBytes + 1];
+        strcpy(carry, lastSpace + 1);
+        line[split] = '\0';
+        if (lineCount == kMaxDisplayLines) {
+          return lineCount;
+        }
+        ++lineCount;
+        strcpy(lines[lineCount - 1], carry);
+        lineLength = strlen(carry);
+      } else {
+        if (lineCount == kMaxDisplayLines) {
+          return lineCount;
+        }
+        ++lineCount;
+        lineLength = 0;
+      }
+    }
+
+    line = lines[lineCount - 1];
+    line[lineLength++] = text[i];
+    line[lineLength] = '\0';
+  }
+
+  return lineCount;
+}
+
 void showDecodedFrame() {
   bool valid = !frameInvalid && currentBitCount == 0 &&
                expectedFrameBytes > 0 &&
@@ -129,14 +178,16 @@ void showDecodedFrame() {
     }
   }
 
-  const int textY = 34 + static_cast<int>(
-      ((frameByteCount + kBytesPerRow - 1) / kBytesPerRow) * 10);
-  display.setCursor(8, textY);
-  if (valid) {
-    display.print("Text: ");
-    display.print(text);
-  } else {
-    display.print("Pulse timing/checksum invalid");
+  const char* message = valid ? text : "Decode failed";
+  char lines[kMaxDisplayLines][kMaxTextBytes + 1] = {};
+  const size_t lineCount = wrapText(message, strlen(message), lines);
+  const int textY = (240 - static_cast<int>(lineCount) * kTextLineHeight) / 2;
+  display.setTextSize(3);
+  for (size_t i = 0; i < lineCount; ++i) {
+    const int textWidth = display.textWidth(lines[i]);
+    display.setCursor((320 - textWidth) / 2,
+                      textY + static_cast<int>(i) * kTextLineHeight);
+    display.print(lines[i]);
   }
 }
 

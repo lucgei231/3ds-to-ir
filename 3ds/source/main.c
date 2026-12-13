@@ -9,6 +9,11 @@
 #define TEXT_MAX_CHARACTERS 37
 #define KEYBOARD_ROWS 4
 #define KEYBOARD_COLUMNS 10
+#define KEYBOARD_GRID_LEFT 40
+#define KEYBOARD_GRID_TOP 48
+#define KEYBOARD_KEY_WIDTH 24
+#define KEYBOARD_KEY_HEIGHT 32
+#define KEYBOARD_ACTION_TOP 184
 #define PULSE_ZERO_DELAY_MS 100
 #define PULSE_ONE_DELAY_MS 190
 #define PULSE_SYNC_DELAY_MS 550
@@ -39,15 +44,17 @@ static void draw_keyboard(const char* status)
 {
 	consoleClear();
 
-	printf("TextIR - text sender\n");
-	printf("Text (%lu/%d): %s\n\n",
-		(unsigned long)text_length, TEXT_MAX_CHARACTERS, text);
-	printf("%s\n", status);
-	printf("Y: FINISH and send    START: exit\n");
-	printf("D-pad/Circle Pad: move  A: type  B: delete  R: case\n\n");
+	printf("TextIR - touch text sender\n");
+	printf("Text (%lu/%d characters)\n",
+		(unsigned long)text_length, TEXT_MAX_CHARACTERS);
+	printf("%s\n", text);
+	printf("%.39s\n", status);
+	printf("Touch a key or use D-pad + A\n");
+	printf("B/delete  R/case  Y/send\n");
 
 	for (int row = 0; row < KEYBOARD_ROWS; row++)
 	{
+		printf("     ");
 		for (int column = 0; column < KEYBOARD_COLUMNS; column++)
 		{
 			size_t key = (size_t)(row * KEYBOARD_COLUMNS + column);
@@ -58,14 +65,17 @@ static void draw_keyboard(const char* status)
 				character = (char)(character - 'A' + 'a');
 
 			if (key == selected_key)
-				printf("[%c] ", character);
+				printf("[%c]", character);
 			else
-				printf(" %c  ", character);
+				printf(" %c ", character);
 		}
-		printf("\n");
+		if (row < KEYBOARD_ROWS - 1)
+			printf("\n\n\n\n");
+		else
+			printf("\n\n\n\n\n\n");
 	}
 
-	printf("\nSelected: %c%s\n", selected_character(), uppercase ? " (uppercase)" : "");
+	printf("[DELETE]       [CASE]        [SEND]\n");
 }
 
 static void append_selected_character(void)
@@ -201,7 +211,7 @@ static bool send_text(const char* text)
 int main(void)
 {
 	gfxInitDefault();
-	consoleInit(GFX_TOP, NULL);
+	consoleInit(GFX_BOTTOM, NULL);
 
 	void* shared_memory = memalign(0x1000, IR_SHARED_MEMORY_SIZE);
 	if (shared_memory == NULL)
@@ -264,6 +274,7 @@ int main(void)
 		u32 keys_down = hidKeysDown();
 		u32 keys_repeat = hidKeysDownRepeat();
 		bool keyboard_changed = false;
+		bool send_requested = (keys_down & KEY_Y) != 0;
 		const char* status = "Ready.";
 
 		if (keys_down & KEY_START)
@@ -293,7 +304,44 @@ int main(void)
 			keyboard_changed = true;
 		}
 
-		if (keys_down & KEY_Y)
+		if (keys_down & KEY_TOUCH)
+		{
+			touchPosition touch;
+			hidTouchRead(&touch);
+
+			if (touch.py >= KEYBOARD_GRID_TOP &&
+				touch.py < KEYBOARD_GRID_TOP +
+					KEYBOARD_ROWS * KEYBOARD_KEY_HEIGHT &&
+				touch.px >= KEYBOARD_GRID_LEFT &&
+				touch.px < KEYBOARD_GRID_LEFT +
+					KEYBOARD_COLUMNS * KEYBOARD_KEY_WIDTH)
+			{
+				int row = (touch.py - KEYBOARD_GRID_TOP) / KEYBOARD_KEY_HEIGHT;
+				int column = (touch.px - KEYBOARD_GRID_LEFT) / KEYBOARD_KEY_WIDTH;
+				selected_key = (size_t)(row * KEYBOARD_COLUMNS + column);
+				append_selected_character();
+				keyboard_changed = true;
+			}
+			else if (touch.py >= KEYBOARD_ACTION_TOP)
+			{
+				if (touch.px < 107)
+				{
+					erase_last_character();
+					keyboard_changed = true;
+				}
+				else if (touch.px < 214)
+				{
+					uppercase = !uppercase;
+					keyboard_changed = true;
+				}
+				else
+				{
+					send_requested = true;
+				}
+			}
+		}
+
+		if (send_requested)
 		{
 			if (text_length == 0)
 				status = "Type some text before sending.";
