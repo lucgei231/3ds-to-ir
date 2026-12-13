@@ -1,4 +1,5 @@
 #include <3ds.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,7 +58,7 @@ int main(void)
 	gfxInitDefault();
 	consoleInit(GFX_TOP, NULL);
 
-	void* shared_memory = linearMemAlign(IR_SHARED_MEMORY_SIZE, 0x1000);
+	void* shared_memory = memalign(0x1000, IR_SHARED_MEMORY_SIZE);
 	if (shared_memory == NULL)
 	{
 		printf("Could not allocate IR memory.\n");
@@ -79,7 +80,7 @@ int main(void)
 		printf("Shared-memory block check failed.\n");
 		print_result("Memory block", result);
 		wait_for_start();
-		linearFree(shared_memory);
+		free(shared_memory);
 		gfxExit();
 		return 1;
 	}
@@ -93,7 +94,7 @@ int main(void)
 		print_result("Service open", result);
 		printf("Install the latest TextIR CIA and relaunch it.\n");
 		wait_for_start();
-		linearFree(shared_memory);
+		free(shared_memory);
 		gfxExit();
 		return 1;
 	}
@@ -105,7 +106,7 @@ int main(void)
 		printf("IRU init failed after service and memory checks.\n");
 		print_result("IRU init", result);
 		wait_for_start();
-		linearFree(shared_memory);
+		free(shared_memory);
 		gfxExit();
 		return 1;
 	}

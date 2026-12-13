@@ -7,6 +7,7 @@ $(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>dev
 endif
 
 TOPDIR ?= $(CURDIR)
+ICON := TextIR_icon.png
 include $(DEVKITARM)/3ds_rules
 
 #---------------------------------------------------------------------------------
@@ -68,6 +69,7 @@ LIBS	:= -lctru -lm
 #---------------------------------------------------------------------------------
 LIBDIRS	:= $(CTRULIB)
 MAKEROM	?= $(DEVKITPRO)/tools/makerom/makerom
+BANNERTOOL ?= $(DEVKITPRO)/tools/bannertool/windows-x86_64/bannertool.exe
 
 
 #---------------------------------------------------------------------------------
@@ -165,9 +167,12 @@ endif
 .PHONY: all clean
 
 #---------------------------------------------------------------------------------
-all: $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
+all: $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES) $(TARGET).bnr
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
-	@$(MAKEROM) -f cia -target t -o "$(TARGET).cia" -rsf "$(TARGET).rsf" -elf "$(TARGET).elf" -icon "$(TARGET).smdh"
+	@$(MAKEROM) -f cia -target t -o "$(TARGET).cia" -rsf "$(TARGET).rsf" -elf "$(TARGET).elf" -icon "$(TARGET).smdh" -banner "$(TARGET).bnr"
+
+$(TARGET).bnr: $(TARGET)_banner.png $(TARGET)_banner.wav
+	@$(BANNERTOOL) makebanner -i "$(TARGET)_banner.png" -a "$(TARGET)_banner.wav" -o "$@"
 
 $(BUILD):
 	@mkdir -p $@
@@ -185,7 +190,7 @@ endif
 #---------------------------------------------------------------------------------
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) $(TARGET).3dsx $(TARGET).cia $(OUTPUT).smdh $(TARGET).elf $(GFXBUILD)
+	@rm -fr $(BUILD) $(TARGET).3dsx $(TARGET).cia $(TARGET).bnr $(OUTPUT).smdh $(TARGET).elf $(GFXBUILD)
 
 #---------------------------------------------------------------------------------
 $(GFXBUILD)/%.t3x	$(BUILD)/%.h	:	%.t3s
