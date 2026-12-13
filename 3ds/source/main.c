@@ -5,8 +5,7 @@
 #include <string.h>
 
 #define IR_SHARED_MEMORY_SIZE 0x1000
-#define TEXT_MAX_BYTES 100
-#define TEXT_MAX_CHARACTERS 100
+#define TEXT_CHUNK_CHARACTERS 100
 #define KEYBOARD_ROWS 4
 #define KEYBOARD_COLUMNS 10
 #define KEYBOARD_GRID_LEFT 40
@@ -18,14 +17,16 @@
 #define PULSE_ONE_DELAY_MS 190
 #define PULSE_SYNC_DELAY_MS 550
 #define PULSE_END_DELAY_MS 700
+#define PULSE_CHUNK_PAUSE_MS 3000
 
 static const char keyboard_keys[KEYBOARD_ROWS * KEYBOARD_COLUMNS] =
 	"QWERTYUIOP"
 	"ASDFGHJKL"
 	"ZXCVBNM"
 	"012345 6789.,?";
-static char text[TEXT_MAX_BYTES + 1];
+static char* text;
 static size_t text_length;
+static size_t text_capacity;
 static size_t selected_key;
 static bool uppercase;
 static char send_status[48] = "IR transfer failed.";
@@ -45,10 +46,10 @@ static void draw_keyboard(const char* status)
 	consoleClear();
 
 	printf("TextIR - touch text sender\n");
-	printf("Text (%lu/%d characters)\n",
-		(unsigned long)text_length, TEXT_MAX_CHARACTERS);
+	printf("Text (%lu characters)\n", (unsigned long)text_length);
 	size_t visible_start = text_length > 37 ? text_length - 34 : 0;
-	printf("%s%s\n", visible_start > 0 ? "..." : "", text + visible_start);
+	const char* visible_text = text != NULL ? text + visible_start : "";
+	printf("%s%s\n", visible_start > 0 ? "..." : "", visible_text);
 	printf("%.39s\n", status);
 	printf("Touch a key or use D-pad + A\n");
 	printf("B/delete  R/case  Y/send\n");
@@ -79,13 +80,42 @@ static void draw_keyboard(const char* status)
 	printf("[DELETE]       [CASE]        [SEND]\n");
 }
 
-static void append_selected_character(void)
+static bool append_selected_character(void)
 {
-	if (text_length >= TEXT_MAX_CHARACTERS)
-		return;
+	if (text_length > (size_t)-1 - 2)
+	{
+		snprintf(send_status, sizeof(send_status), "Text is too large.");
+		return false;
+	}
+
+	size_t required_capacity = text_length + 2;
+	if (required_capacity > text_capacity)
+	{
+		size_t new_capacity = text_capacity == 0 ? 64 : text_capacity;
+		while (new_capacity < required_capacity)
+		{
+			if (new_capacity > (size_t)-1 / 2)
+			{
+				new_capacity = required_capacity;
+				break;
+			}
+			new_capacity *= 2;
+		}
+
+		char* new_text = realloc(text, new_capacity);
+		if (new_text == NULL)
+		{
+			snprintf(send_status, sizeof(send_status),
+				"Not enough memory for more text.");
+			return false;
+		}
+		text = new_text;
+		text_capacity = new_capacity;
+	}
 
 	text[text_length++] = selected_character();
 	text[text_length] = '\0';
+	return true;
 }
 
 static void erase_last_character(void)
@@ -144,36 +174,30 @@ static void print_result(const char* label, Result result)
 		(unsigned long)R_DESCRIPTION(result));
 }
 
-static bool send_text(const char* text)
+static bool send_text_chunk(const char* chunk, size_t chunk_size,
+	size_t chunk_number)
 {
-	u8 frame[TEXT_MAX_CHARACTERS + 2];
-	size_t text_size = strlen(text);
+	u8 frame[TEXT_CHUNK_CHARACTERS + 2];
 
-	if (text_size == 0 || text_size > TEXT_MAX_CHARACTERS ||
-		text_size > TEXT_MAX_BYTES)
+	if (chunk_size == 0 || chunk_size > TEXT_CHUNK_CHARACTERS)
 	{
-		snprintf(send_status, sizeof(send_status), "Message length is invalid.");
+		snprintf(send_status, sizeof(send_status), "Message chunk is invalid.");
 		return false;
 	}
 
-	frame[0] = (u8)text_size;
-	memcpy(frame + 1, text, text_size);
+	frame[0] = (u8)chunk_size;
+	memcpy(frame + 1, chunk, chunk_size);
 	u8 checksum = frame[0];
-	for (size_t i = 0; i < text_size; i++)
+	for (size_t i = 0; i < chunk_size; i++)
 		checksum ^= frame[i + 1];
-	frame[text_size + 1] = checksum;
+	frame[chunk_size + 1] = checksum;
 
 	u8 beacon = 0x55;
-	draw_keyboard("Sending timed IR pulses; may take 2 min...");
-	gfxFlushBuffers();
-	gfxSwapBuffers();
-	gspWaitForVBlank();
-
 	Result result = iruSendData(&beacon, 1, true);
 	if (R_FAILED(result))
 	{
-		snprintf(send_status, sizeof(send_status),
-			"IR send failed: 0x%08lX", (unsigned long)result);
+		snprintf(send_status, sizeof(send_status), "Chunk %lu failed: 0x%08lX",
+			(unsigned long)chunk_number, (unsigned long)result);
 		return false;
 	}
 
@@ -181,12 +205,12 @@ static bool send_text(const char* text)
 	result = iruSendData(&beacon, 1, true);
 	if (R_FAILED(result))
 	{
-		snprintf(send_status, sizeof(send_status),
-			"IR send failed: 0x%08lX", (unsigned long)result);
+		snprintf(send_status, sizeof(send_status), "Chunk %lu failed: 0x%08lX",
+			(unsigned long)chunk_number, (unsigned long)result);
 		return false;
 	}
 
-	for (size_t byte = 0; byte < text_size + 2; byte++)
+	for (size_t byte = 0; byte < chunk_size + 2; byte++)
 	{
 		for (u8 mask = 0x80; mask != 0; mask >>= 1)
 		{
@@ -198,14 +222,51 @@ static bool send_text(const char* text)
 			if (R_FAILED(result))
 			{
 				snprintf(send_status, sizeof(send_status),
-					"IR send failed: 0x%08lX", (unsigned long)result);
+					"Chunk %lu failed: 0x%08lX",
+					(unsigned long)chunk_number, (unsigned long)result);
 				return false;
 			}
 		}
 	}
 
 	svcSleepThread((s64)PULSE_END_DELAY_MS * 1000000LL);
-	snprintf(send_status, sizeof(send_status), "IR text sent.");
+	return true;
+}
+
+static bool send_text(const char* message, size_t message_size)
+{
+	if (message == NULL || message_size == 0)
+	{
+		snprintf(send_status, sizeof(send_status), "Message is empty.");
+		return false;
+	}
+
+	size_t chunk_count = message_size / TEXT_CHUNK_CHARACTERS +
+		(message_size % TEXT_CHUNK_CHARACTERS != 0);
+	size_t offset = 0;
+	for (size_t chunk = 0; chunk < chunk_count; chunk++)
+	{
+		size_t chunk_size = message_size - offset;
+		if (chunk_size > TEXT_CHUNK_CHARACTERS)
+			chunk_size = TEXT_CHUNK_CHARACTERS;
+
+		snprintf(send_status, sizeof(send_status), "Sending %lu/%lu; ~2 min",
+			(unsigned long)(chunk + 1), (unsigned long)chunk_count);
+		draw_keyboard(send_status);
+		gfxFlushBuffers();
+		gfxSwapBuffers();
+		gspWaitForVBlank();
+
+		if (!send_text_chunk(message + offset, chunk_size, chunk + 1))
+			return false;
+
+		offset += chunk_size;
+		if (chunk + 1 < chunk_count)
+			svcSleepThread((s64)PULSE_CHUNK_PAUSE_MS * 1000000LL);
+	}
+
+	snprintf(send_status, sizeof(send_status), "Sent %lu chunk(s).",
+		(unsigned long)chunk_count);
 	return true;
 }
 
@@ -289,7 +350,8 @@ int main(void)
 
 		if (keys_down & KEY_A)
 		{
-			append_selected_character();
+			if (!append_selected_character())
+				status = send_status;
 			keyboard_changed = true;
 		}
 
@@ -320,7 +382,8 @@ int main(void)
 				int row = (touch.py - KEYBOARD_GRID_TOP) / KEYBOARD_KEY_HEIGHT;
 				int column = (touch.px - KEYBOARD_GRID_LEFT) / KEYBOARD_KEY_WIDTH;
 				selected_key = (size_t)(row * KEYBOARD_COLUMNS + column);
-				append_selected_character();
+				if (!append_selected_character())
+					status = send_status;
 				keyboard_changed = true;
 			}
 			else if (touch.py >= KEYBOARD_ACTION_TOP)
@@ -347,7 +410,10 @@ int main(void)
 			if (text_length == 0)
 				status = "Type some text before sending.";
 			else
-				status = send_text(text) ? "IR text sent." : send_status;
+			{
+				send_text(text, text_length);
+				status = send_status;
+			}
 			keyboard_changed = true;
 		}
 
@@ -360,6 +426,7 @@ int main(void)
 	}
 
 	iruExit();
+	free(text);
 	free(shared_memory);
 	gfxExit();
 	return 0;

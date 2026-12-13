@@ -4,10 +4,14 @@ This devkitPro/libctru homebrew app provides a bottom-screen touch keyboard and
 sends the entered ASCII text through the 3DS IRU service. Tap a key to type, or
 move the selection with the D-pad/Circle Pad and press A. Tap DELETE or press B
 to erase, tap CASE or press R to change case, and tap SEND or press Y to send.
-Text is limited to 100 characters. Text is sent as identical one-byte IR
-beacons. A 550 ms gap marks the start; each following beacon interval encodes
-one MSB-first data bit (100 ms for 0, 190 ms for 1). The decoded frame contains
-the text length, ASCII text, and an XOR checksum.
+Text grows until the 3DS runs out of available memory. Longer messages are sent
+in 100-character chunks. The unchanged CYD displays each chunk separately,
+replacing the previous chunk; a three-second pause between chunks gives time to
+read each one. A full-size chunk can take about two minutes to transmit.
+Text is sent as identical one-byte IR beacons. A 550 ms gap marks the start;
+each following beacon interval encodes one MSB-first data bit (100 ms for 0,
+190 ms for 1). The decoded frame contains the chunk length, ASCII text, and an
+XOR checksum.
 This timing code is intended for the CYD receiver that reports one falling
 edge per beacon, even when it cannot decode the 3DS's IrDA-SIR payload.
 
