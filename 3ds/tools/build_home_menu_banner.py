@@ -16,6 +16,7 @@ CGFX_LIMIT = 0x80000
 MODEL_WIDTH = 26.0
 BASE_DEPTH = 0.8
 RELIEF_DEPTH = 0.5
+RELIEF_LIFT = 0.01
 MATERIALS = (
     ("TextIR backing", (0.025, 0.055, 0.095, 1.0)),
     ("TextIR cyan", (0.035, 0.75, 0.98, 1.0)),
@@ -46,10 +47,14 @@ def load_relief(archive_path):
     if len(xs) < 2 or len(ys) < 2 or len(zs) < 3:
         raise ValueError("The 3MF needs a panel and a raised surface")
 
-    x_step = min(b - a for a, b in zip(xs, xs[1:]))
-    y_step = min(b - a for a, b in zip(ys, ys[1:]))
-    width = round((xs[-1] - xs[0]) / x_step)
-    height = round((ys[-1] - ys[0]) / y_step)
+    raster_width = model.find("m:metadata[@name='RasterWidth']", NAMESPACE)
+    raster_height = model.find("m:metadata[@name='RasterHeight']", NAMESPACE)
+    if raster_width is None or raster_height is None:
+        raise ValueError("The 3MF is missing its banner raster dimensions")
+    width = int(raster_width.text)
+    height = int(raster_height.text)
+    x_step = (xs[-1] - xs[0]) / width
+    y_step = (ys[-1] - ys[0]) / height
     colors_element = model.find(".//m:basematerials", NAMESPACE)
     if colors_element is None:
         raise ValueError("The 3MF has no base-material palette")
@@ -160,10 +165,10 @@ def write_gltf(output_path, model_data):
         add_box(material, (
             x_offset + x0 * x_step * scale,
             y_offset + y0 * y_step * scale,
-            0,
+            RELIEF_LIFT,
             x_offset + x1 * x_step * scale,
             y_offset + y1 * y_step * scale,
-            (raised_z - base_z) * relief_scale,
+            (raised_z - base_z) * relief_scale + RELIEF_LIFT,
         ))
 
     binary = bytearray()
@@ -171,13 +176,16 @@ def write_gltf(output_path, model_data):
     accessors = []
     primitives = []
 
-    def add_view(data, target):
+    def add_view(data, target, byte_stride=None):
         while len(binary) % 4:
             binary.append(0)
         offset = len(binary)
         binary.extend(data)
         view_index = len(buffer_views)
-        buffer_views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(data), "target": target})
+        view = {"buffer": 0, "byteOffset": offset, "byteLength": len(data), "target": target}
+        if byte_stride is not None:
+            view["byteStride"] = byte_stride
+        buffer_views.append(view)
         return view_index
 
     for material_index, (positions, indices) in streams.items():
@@ -188,7 +196,7 @@ def write_gltf(output_path, model_data):
             struct.unpack_from("<3f", positions, offset)
             for offset in range(0, len(positions), 24)
         ]
-        position_view = add_view(positions, 34962)
+        position_view = add_view(positions, 34962, 24)
         index_view = add_view(indices, 34963)
         position_accessor = len(accessors)
         accessors.append({
@@ -203,7 +211,6 @@ def write_gltf(output_path, model_data):
         accessors.append({
             "bufferView": position_view,
             "byteOffset": 12,
-            "byteStride": 24,
             "componentType": 5126,
             "count": vertex_count,
             "type": "VEC3",

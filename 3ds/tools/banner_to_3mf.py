@@ -13,6 +13,7 @@ PANEL_WIDTH_MM = 128.0
 PANEL_THICKNESS_MM = 3.0
 BASE_HEIGHT_TENTHS = 22
 RELIEF_HEIGHT_TENTHS = 8
+CORNER_SEPARATION_MM = 0.05
 
 
 def paeth_predictor(left, above, upper_left):
@@ -128,6 +129,8 @@ def make_model(width, height, pixels):
         f'<model xmlns="{NAMESPACE}" unit="millimeter" xml:lang="en-US">',
         "<metadata name=\"Title\">TextIR 3D banner relief</metadata>",
         "<metadata name=\"Application\">TextIR banner_to_3mf.py</metadata>",
+        f'<metadata name="RasterWidth">{width}</metadata>',
+        f'<metadata name="RasterHeight">{height}</metadata>',
         "<resources>",
         '<basematerials id="1">',
     ]
@@ -158,21 +161,49 @@ def make_model(width, height, pixels):
             )
         return vertex_ids[key]
 
+    def pixel_vertex(cell_x, cell_y, x, y, z_tenths):
+        # Chamfer diagonal-only raised contacts so the relief remains manifold.
+        is_raised_top = z_tenths == BASE_HEIGHT_TENTHS + RELIEF_HEIGHT_TENTHS
+        if is_raised_top and (x, y) in ambiguous_vertices:
+            separation = CORNER_SEPARATION_MM / scale
+            x += separation if cell_x >= x else -separation
+            y += separation if cell_y >= y else -separation
+        return vertex_id(x, y, z_tenths)
+
     def add_triangle(first, second, third, material):
         triangles.append(
             f'<triangle v1="{first}" v2="{second}" v3="{third}" '
             f'pid="1" p1="{material}" />'
         )
 
-    def add_wall(corners, material):
+    def add_wall(corners, material, reverse=False):
         bottom_left, bottom_right, top_left, top_right = corners
-        add_triangle(bottom_left, bottom_right, top_left, material)
-        add_triangle(bottom_right, top_right, top_left, material)
+        if reverse:
+            add_triangle(bottom_left, top_left, bottom_right, material)
+            add_triangle(bottom_right, top_left, top_right, material)
+        else:
+            add_triangle(bottom_left, bottom_right, top_left, material)
+            add_triangle(bottom_right, top_right, top_left, material)
 
     raised_pixels = [
         [is_raised(color) for color in row]
         for row in pixels
     ]
+    geometry_raised = [
+        [raised_pixels[height - 1 - y][x] for x in range(width)]
+        for y in range(height)
+    ]
+    ambiguous_vertices = set()
+    for y in range(1, height):
+        for x in range(1, width):
+            south_west = geometry_raised[y - 1][x - 1]
+            south_east = geometry_raised[y - 1][x]
+            north_west = geometry_raised[y][x - 1]
+            north_east = geometry_raised[y][x]
+            if (south_west and north_east and not south_east and not north_west) or (
+                south_east and north_west and not south_west and not north_east
+            ):
+                ambiguous_vertices.add((x, y))
 
     for y in range(height):
         image_y = height - 1 - y
@@ -190,10 +221,10 @@ def make_model(width, height, pixels):
             add_triangle(bottom_left, bottom_top_left, bottom_right, backing_index)
             add_triangle(bottom_right, bottom_top_left, bottom_top_right, backing_index)
 
-            top_left = vertex_id(x, y, top_z)
-            top_right = vertex_id(x + 1, y, top_z)
-            top_upper_left = vertex_id(x, y + 1, top_z)
-            top_upper_right = vertex_id(x + 1, y + 1, top_z)
+            top_left = pixel_vertex(x, y, x, y, top_z)
+            top_right = pixel_vertex(x, y, x + 1, y, top_z)
+            top_upper_left = pixel_vertex(x, y, x, y + 1, top_z)
+            top_upper_right = pixel_vertex(x, y, x + 1, y + 1, top_z)
             add_triangle(top_left, top_right, top_upper_left, material)
             add_triangle(top_right, top_upper_right, top_upper_left, material)
 
@@ -205,30 +236,30 @@ def make_model(width, height, pixels):
                 add_wall((
                     vertex_id(x, y, BASE_HEIGHT_TENTHS),
                     vertex_id(x, y + 1, BASE_HEIGHT_TENTHS),
-                    vertex_id(x, y, high_z),
-                    vertex_id(x, y + 1, high_z),
-                ), material)
+                    pixel_vertex(x, y, x, y, high_z),
+                    pixel_vertex(x, y, x, y + 1, high_z),
+                ), material, reverse=True)
             if x == width - 1 or not raised_pixels[image_y][x + 1]:
                 add_wall((
                     vertex_id(x + 1, y, BASE_HEIGHT_TENTHS),
                     vertex_id(x + 1, y + 1, BASE_HEIGHT_TENTHS),
-                    vertex_id(x + 1, y, high_z),
-                    vertex_id(x + 1, y + 1, high_z),
+                    pixel_vertex(x, y, x + 1, y, high_z),
+                    pixel_vertex(x, y, x + 1, y + 1, high_z),
                 ), material)
             if y == 0 or not raised_pixels[image_y + 1][x]:
                 add_wall((
                     vertex_id(x, y, BASE_HEIGHT_TENTHS),
                     vertex_id(x + 1, y, BASE_HEIGHT_TENTHS),
-                    vertex_id(x, y, high_z),
-                    vertex_id(x + 1, y, high_z),
+                    pixel_vertex(x, y, x, y, high_z),
+                    pixel_vertex(x, y, x + 1, y, high_z),
                 ), material)
             if y == height - 1 or not raised_pixels[image_y - 1][x]:
                 add_wall((
                     vertex_id(x, y + 1, BASE_HEIGHT_TENTHS),
                     vertex_id(x + 1, y + 1, BASE_HEIGHT_TENTHS),
-                    vertex_id(x, y + 1, high_z),
-                    vertex_id(x + 1, y + 1, high_z),
-                ), material)
+                    pixel_vertex(x, y, x, y + 1, high_z),
+                    pixel_vertex(x, y, x + 1, y + 1, high_z),
+                ), material, reverse=True)
 
     # Close the panel's outer walls; raised edge pixels add their own relief walls.
     for x in range(width):
@@ -243,14 +274,14 @@ def make_model(width, height, pixels):
             vertex_id(x + 1, height, 0),
             vertex_id(x, height, BASE_HEIGHT_TENTHS),
             vertex_id(x + 1, height, BASE_HEIGHT_TENTHS),
-        ), backing_index)
+        ), backing_index, reverse=True)
     for y in range(height):
         add_wall((
             vertex_id(0, y, 0),
             vertex_id(0, y + 1, 0),
             vertex_id(0, y, BASE_HEIGHT_TENTHS),
             vertex_id(0, y + 1, BASE_HEIGHT_TENTHS),
-        ), backing_index)
+        ), backing_index, reverse=True)
         add_wall((
             vertex_id(width, y, 0),
             vertex_id(width, y + 1, 0),

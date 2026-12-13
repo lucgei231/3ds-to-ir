@@ -1,9 +1,10 @@
 # TextIR
 
-This devkitPro/libctru homebrew app opens the 3DS software keyboard and sends
-the entered UTF-8 bytes through the 3DS IRU service. The transmitted payload is
-`CYD1`, one byte of text length, then the text (up to 111 UTF-8 bytes; the
-keyboard input is limited to 37 UTF-16 code units).
+This devkitPro/libctru homebrew app provides a single-screen, text-only keyboard
+and sends the entered ASCII text through the 3DS IRU service. Move the selection
+with the D-pad/Circle Pad and press A to type. B deletes, R changes letter case,
+and Y finishes and sends. Text is limited to 37 characters. The transmitted
+payload is `CYD1`, one byte of text length, then the text.
 
 Build from this directory in a devkitPro shell with `make`; this creates
 `TextIR.3dsx`, `TextIR.cia`, and the 3DS menu icon/banner assets. Copy the CIA

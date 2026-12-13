@@ -6,11 +6,106 @@
 
 #define IR_SHARED_MEMORY_SIZE 0x1000
 #define TEXT_MAX_BYTES 112
-#define TEXT_MAX_CODE_UNITS 37
+#define TEXT_MAX_CHARACTERS 37
 #define PACKET_HEADER_SIZE 5
+#define KEYBOARD_ROWS 4
+#define KEYBOARD_COLUMNS 10
 
-static SwkbdState keyboard;
+static const char keyboard_keys[KEYBOARD_ROWS * KEYBOARD_COLUMNS] =
+	"QWERTYUIOP"
+	"ASDFGHJKL?"
+	"ZXCVBNM012"
+	"3456789 .,";
 static char text[TEXT_MAX_BYTES + 1];
+static size_t text_length;
+static size_t selected_key;
+static bool uppercase;
+
+static char selected_character(void)
+{
+	char character = keyboard_keys[selected_key];
+	if (uppercase && character >= 'a' && character <= 'z')
+		character = (char)(character - 'a' + 'A');
+	else if (!uppercase && character >= 'A' && character <= 'Z')
+		character = (char)(character - 'A' + 'a');
+	return character;
+}
+
+static void draw_keyboard(const char* status)
+{
+	consoleClear();
+
+	printf("TextIR - text sender\n");
+	printf("Text (%lu/%d): %s\n\n",
+		(unsigned long)text_length, TEXT_MAX_CHARACTERS, text);
+	printf("%s\n", status);
+	printf("Y: FINISH and send    START: exit\n");
+	printf("D-pad/Circle Pad: move  A: type  B: delete  R: case\n\n");
+
+	for (int row = 0; row < KEYBOARD_ROWS; row++)
+	{
+		for (int column = 0; column < KEYBOARD_COLUMNS; column++)
+		{
+			size_t key = (size_t)(row * KEYBOARD_COLUMNS + column);
+			char character = keyboard_keys[key];
+			if (uppercase && character >= 'a' && character <= 'z')
+				character = (char)(character - 'a' + 'A');
+			else if (!uppercase && character >= 'A' && character <= 'Z')
+				character = (char)(character - 'A' + 'a');
+
+			if (key == selected_key)
+				printf("[%c] ", character);
+			else
+				printf(" %c  ", character);
+		}
+		printf("\n");
+	}
+
+	printf("\nSelected: %c%s\n", selected_character(), uppercase ? " (uppercase)" : "");
+}
+
+static void append_selected_character(void)
+{
+	if (text_length >= TEXT_MAX_CHARACTERS)
+		return;
+
+	text[text_length++] = selected_character();
+	text[text_length] = '\0';
+}
+
+static void erase_last_character(void)
+{
+	if (text_length == 0)
+		return;
+
+	text[--text_length] = '\0';
+}
+
+static void move_selection(u32 keys)
+{
+	int row = (int)(selected_key / KEYBOARD_COLUMNS);
+	int column = (int)(selected_key % KEYBOARD_COLUMNS);
+
+	if (keys & KEY_LEFT)
+		column--;
+	else if (keys & KEY_RIGHT)
+		column++;
+	else if (keys & KEY_UP)
+		row--;
+	else if (keys & KEY_DOWN)
+		row++;
+
+	if (row < 0)
+		row = 0;
+	if (row >= KEYBOARD_ROWS)
+		row = KEYBOARD_ROWS - 1;
+	if (column < 0)
+		column = 0;
+	if (column >= KEYBOARD_COLUMNS)
+		column = KEYBOARD_COLUMNS - 1;
+
+	selected_key = (size_t)(row * KEYBOARD_COLUMNS + column);
+}
 
 static void wait_for_start(void)
 {
@@ -114,44 +209,58 @@ int main(void)
 		return 1;
 	}
 
-	consoleClear();
-	printf("TextIR - experimental sender\n\n");
-	printf("A: type and send text\n");
-	printf("START: exit\n\n");
-	printf("IR uses the 3DS IrDA-SIR hardware.\n");
-	printf("A VS1838B 38 kHz receiver may not\n");
-	printf("be able to decode this signal.\n");
+	draw_keyboard("Ready to type.");
 
 	while (aptMainLoop())
 	{
-		gspWaitForVBlank();
-		gfxSwapBuffers();
 		hidScanInput();
+		u32 keys_down = hidKeysDown();
+		u32 keys_repeat = hidKeysDownRepeat();
+		bool keyboard_changed = false;
+		const char* status = "Ready.";
 
-		if (hidKeysDown() & KEY_START)
+		if (keys_down & KEY_START)
 			break;
 
-		if (hidKeysDown() & KEY_A)
+		if (keys_repeat & (KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN))
 		{
-			memset(text, 0, sizeof(text));
-			swkbdInit(&keyboard, SWKBD_TYPE_NORMAL, 2, TEXT_MAX_CODE_UNITS);
-			swkbdSetHintText(&keyboard, "Text to send to the CYD");
-
-			SwkbdButton button = swkbdInputText(&keyboard, text, sizeof(text));
-			if (button == SWKBD_BUTTON_RIGHT && text[0] != '\0')
-			{
-				printf("\nSending: %s\n", text);
-				if (send_text(text))
-					printf("IR transfer completed.\n");
-			}
-			else
-			{
-				if (button == SWKBD_BUTTON_NONE)
-					printf("\nKeyboard error: %d\n", swkbdGetResult(&keyboard));
-				else
-					printf("\nSend cancelled.\n");
-			}
+			move_selection(keys_repeat);
+			keyboard_changed = true;
 		}
+
+		if (keys_down & KEY_A)
+		{
+			append_selected_character();
+			keyboard_changed = true;
+		}
+
+		if (keys_down & KEY_B)
+		{
+			erase_last_character();
+			keyboard_changed = true;
+		}
+
+		if (keys_down & KEY_R)
+		{
+			uppercase = !uppercase;
+			keyboard_changed = true;
+		}
+
+		if (keys_down & KEY_Y)
+		{
+			if (text_length == 0)
+				status = "Type some text before sending.";
+			else
+				status = send_text(text) ? "IR transfer completed." : "IR transfer failed.";
+			keyboard_changed = true;
+		}
+
+		if (keyboard_changed)
+			draw_keyboard(status);
+
+		gfxFlushBuffers();
+		gfxSwapBuffers();
+		gspWaitForVBlank();
 	}
 
 	iruExit();
